@@ -285,9 +285,10 @@ function render(tSec,now){
   }
 }
 let live=true;
-let lastF=-1;
+let lastF=-1; const AUTO=10000;                        // tempo de cada animação na tela (ms)
 function loop(now){ if(!live) return;
   const T=scenes[cur].T, f=Math.floor(((now-t0)/1000%T)*24);
+  if(!wipe&&now-t0>AUTO) go((cur+1)%3);                 // troca sozinha para a próxima animação
   if(f!==lastF||wipe||DIRTY){ lastF=f; DIRTY=false; render(f/24,now); }
   requestAnimationFrame(loop); }
 requestAnimationFrame(loop);
