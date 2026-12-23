@@ -10,6 +10,7 @@
 <style>
 html,body{margin:0;height:100%;background:#fdfbf6;overflow:hidden}
 canvas{display:block;width:100vw;height:100vh}
+#grain{position:fixed;inset:0;pointer-events:none;opacity:.18;mix-blend-mode:multiply;z-index:1}
 #logo{position:fixed;top:clamp(18px,3vw,40px);right:clamp(18px,3vw,44px);width:clamp(64px,6.5vw,104px);z-index:2;user-select:none}
 #logo svg{display:block;width:100%;height:auto}
 #pick{position:fixed;left:50%;bottom:clamp(18px,3vw,40px);transform:translateX(-50%);display:flex;gap:4px;z-index:2}
@@ -38,10 +39,10 @@ const INK='#262421', PAPER='#fdfbf6';
 const OCH='#d9a441', BLU='#6d8fb3', SAG='#8fa77c', BRK='#c0634a', ROS='#e0a998', GRY='#9b968c', TEA='#48A89A', SLA='#4a4743';
 const CAPS=['Finalmente, alguém achou a ponta do fio.','Entraram como puderam. Saíram como deveriam.','Cada centavo no seu devido lugar.'];
 
-const cv=document.getElementById('c'), cx=cv.getContext('2d');
+const cv=document.getElementById('c'); let cx=cv.getContext('2d');
 let W=0,H=0,DPR=1,S=1,OX=0,OY=0;
-function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;S=Math.min(W/1600,H/900);OX=(W-1600*S)/2;OY=(H-900*S)/2;}
-addEventListener('resize',resize); resize();
+function resize(){SPR.clear();DIRTY=true;DPR=Math.min(devicePixelRatio||1,innerWidth<900?1.5:2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;S=Math.min(W/1600,H/900);OX=(W-1600*S)/2;OY=(H-900*S)/2;}
+addEventListener('resize',resize);
 
 function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 const clamp01=x=>Math.min(1,Math.max(0,x));
@@ -50,7 +51,16 @@ const mod=(a,n)=>((a%n)+n)%n, lerp=(a,b,k)=>a+(b-a)*k;
 const hsh=n=>{const s=Math.sin(n*127.1+311.7)*43758.5453;return s-Math.floor(s)};
 
 /* ===== traço à mão ===== */
-let SID=0, BOIL=0; const WOB=.3;                         // id da forma e "fervura" do traço (8 qps)
+let SID=0, BOIL=0, CURZ=1, VX0=-1e4, VX1=1e4, DIRTY=true;
+const SPR=new Map();
+/* desenho pronto (carimbo): a forma é desenhada uma vez e depois só copiada */
+function sprite(key,w,h,fn){
+  let c=SPR.get(key);
+  if(!c){const sc=S*CURZ*DPR, cvs=document.createElement('canvas'); cvs.width=Math.ceil(w*sc)+4; cvs.height=Math.ceil(h*sc)+4;
+    const g=cvs.getContext('2d'), keep=cx; cx=g; g.setTransform(sc,0,0,sc,cvs.width/2,cvs.height/2); fn(); cx=keep;
+    c={cvs,w:cvs.width/sc,h:cvs.height/sc}; SPR.set(key,c);}
+  cx.drawImage(c.cvs,-c.w/2,-c.h/2,c.w,c.h);
+} const WOB=.3;                         // id da forma e "fervura" do traço (8 qps)
 function wob(pts,amp,closed){
   ++SID; const id=Math.round(pts[0][0])*7.13+Math.round(pts[0][1])*3.31+pts.length*.71, p1=hsh(id)*6.28, p2=hsh(id+9.1)*6.28, out=[]; let s=0;
   for(let i=0;i<pts.length;i++){
@@ -75,21 +85,24 @@ function wash(pts,col,a=.55){
   cx.globalAlpha=a*.35; path(q.map(([x,y])=>[x-1.5,y+2.5])); cx.fill(); cx.restore();
 }
 function opaque(pts){cx.fillStyle=PAPER;path(pts);cx.fill();}
-function seg(a,b,n){const o=[];n=n||Math.max(2,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/9));for(let i=0;i<=n;i++)o.push([lerp(a[0],b[0],i/n),lerp(a[1],b[1],i/n)]);return o}
+function seg(a,b,n){const o=[];if(!n){const l=Math.hypot(b[0]-a[0],b[1]-a[1]);n=Math.max(2,Math.ceil(l/(l>300?40:9)));}for(let i=0;i<=n;i++)o.push([lerp(a[0],b[0],i/n),lerp(a[1],b[1],i/n)]);return o}
 function poly(v){let o=[];for(let i=0;i<v.length;i++){const s=seg(v[i],v[(i+1)%v.length]);o=o.concat(i?s.slice(1):s)}return o}
 const rect=(x,y,w,h)=>poly([[x,y],[x+w,y],[x+w,y+h],[x,y+h]]);
 function circ(x,y,rx,ry=rx,n){n=n||Math.max(14,Math.ceil(rx*.9));const o=[];for(let i=0;i<n;i++){const a=i/n*6.283;o.push([x+Math.cos(a)*rx,y+Math.sin(a)*ry])}return o}
 function hatch(x,y,w,h,gap=9,ang=.9,lw=1.1){
   cx.save(); cx.beginPath(); cx.rect(x,y,w,h); cx.clip(); cx.strokeStyle=INK; cx.lineWidth=lw; cx.globalAlpha=.7;
-  const L=w+h, ca=Math.cos(ang), sa=Math.sin(ang);
-  for(let d=-L;d<L;d+=gap){const j=(hsh(d*1.7+x)-.5)*.8; cx.beginPath(); cx.moveTo(x+w/2+d+j-ca*L,y+h/2-sa*L); cx.lineTo(x+w/2+d-j+ca*L,y+h/2+sa*L); cx.stroke();}
-  cx.restore();
+  const L=h*2+gap, ca=Math.cos(ang), sa=Math.sin(ang), a0=Math.max(x,VX0)-x-w/2-L, a1=Math.min(x+w,VX1)-x-w/2+L;
+  cx.beginPath();
+  for(let d=Math.floor(a0/gap)*gap;d<a1;d+=gap){const j=(hsh(d*1.7+x)-.5)*.8; cx.moveTo(x+w/2+d+j-ca*L,y+h/2-sa*L); cx.lineTo(x+w/2+d-j+ca*L,y+h/2+sa*L);}
+  cx.stroke(); cx.restore();
 }
 
 /* grão do papel */
 const grain=document.createElement('canvas'); grain.width=grain.height=256;
 {const g=grain.getContext('2d'),im=g.createImageData(256,256);for(let i=0;i<im.data.length;i+=4){const v=200+Math.random()*55;im.data[i]=im.data[i+1]=im.data[i+2]=v;im.data[i+3]=255}g.putImageData(im,0,0);}
+{const d=document.createElement('div');d.id='grain';d.style.backgroundImage='url('+grain.toDataURL()+')';document.body.appendChild(d);}
 let gpat=null;
+resize();
 
 /* ===== 1. Processos: fios ===== */
 function scYarn(){
@@ -100,23 +113,34 @@ function scYarn(){
     h:[[k(pick([2,3])),R()*6.28,90+R()*50],[k(pick([4,5,6])),R()*6.28,35+R()*25]],
     lp:[k(pick([12,13,14,15])),R()*6.28,40+R()*22], cp:(R()-.5)*60}));
   const ca=Math.cos(th), sa=Math.sin(th);
+  function pos(S,x0,t){
+    const u=x0-V*t, e=1-smr(-760,-360,x0);
+    let off=0; for(const [kk,ph,a] of S.h) off+=a*Math.sin(kk*u+ph);
+    const [kl,pl,al]=S.lp, la=al*e*(.55+.45*Math.sin(k(1)*u+pl));
+    const along=x0+la*Math.sin(kl*u+pl), perp=S.lane*(1-.92*e)+e*(off+S.cp+la*Math.cos(kl*u+pl));
+    return [C[0]+along*ca-perp*sa, C[1]+along*sa+perp*ca];
+  }
   function draw(t){
-    for(const S of st){
+    const amax=Math.max(1350,(W/S)/2/CURZ/Math.cos(th)+500);   // fios sempre além das bordas, em qualquer proporção de tela
+    for(const F of st){
       const pts=[];
-      for(let x0=1350;x0>-1350;x0-=x0>420?40:4){
-        const u=x0-V*t, e=1-smr(-760,-360,x0);
-        let off=0; for(const [kk,ph,a] of S.h) off+=a*Math.sin(kk*u+ph);
-        const [kl,pl,al]=S.lp, la=al*e*(.55+.45*Math.sin(k(1)*u+pl));
-        const along=x0+la*Math.sin(kl*u+pl), perp=S.lane*(1-.92*e)+e*(off+S.cp+la*Math.cos(kl*u+pl));
-        pts.push([C[0]+along*ca-perp*sa, C[1]+along*sa+perp*ca]);
-      }
+      for(let x0=amax;x0>-amax-300;x0-=x0>-200?40:5) pts.push(pos(F,x0,t));
       const p=new Path2D(); p.moveTo(pts[0][0],pts[0][1]);
       for(let i=1;i<pts.length-1;i++) p.quadraticCurveTo(pts[i][0],pts[i][1],(pts[i][0]+pts[i+1][0])/2,(pts[i][1]+pts[i+1][1])/2);
       p.lineTo(pts[pts.length-1][0],pts[pts.length-1][1]);
       cx.lineCap='round'; cx.lineJoin='round';
       cx.strokeStyle=INK; cx.lineWidth=HW*2+3; cx.stroke(p);
       cx.strokeStyle=PAPER; cx.lineWidth=HW*2; cx.stroke(p);
-      cx.save(); cx.globalCompositeOperation='multiply'; cx.strokeStyle=S.c; cx.globalAlpha=.62; cx.lineWidth=HW*2-2; cx.stroke(p); cx.restore();
+      cx.save(); cx.globalCompositeOperation='multiply'; cx.strokeStyle=F.c; cx.globalAlpha=.62; cx.lineWidth=HW*2-2; cx.stroke(p); cx.restore();
+      // risquinhos de torção presos ao fio: finos, claros e espaçados, andando com ele do embaraçado ao trecho reto
+      const q=new Path2D();
+      for(let x0=-amax-300+mod(V*t-(-amax-300),30);x0<amax;x0+=30){
+        const c=pos(F,x0,t), a=pos(F,x0-2,t), b=pos(F,x0+2,t);
+        let tx=b[0]-a[0], ty=b[1]-a[1]; const l=Math.hypot(tx,ty)||1; tx/=l; ty/=l;
+        q.moveTo(c[0]-tx*2.6-ty*3.6, c[1]-ty*2.6+tx*3.6); q.lineTo(c[0]+tx*2.6+ty*3.6, c[1]+ty*2.6-tx*3.6);
+      }
+      cx.strokeStyle=INK; cx.lineWidth=.9; cx.lineCap='round'; cx.globalAlpha=.5; cx.stroke(q);
+      cx.globalAlpha=1;
     }
   }
   return {T,draw};
@@ -124,7 +148,7 @@ function scYarn(){
 
 /* ===== 2. Equipes ===== */
 function scTeam(){
-  const R=rng(9), V=90, SP=75, N=34, SPAN=SP*N, T=SPAN/V, X0=-500, BY=640, MX0=640, MX1=860, LAND=400;
+  const R=rng(9), V=90, SP=75, N=52, SPAN=SP*N, T=SPAN/V, X0=-500, BY=640, MX0=640, MX1=860, LAND=400;
   const rr=V*T/(2*Math.PI*24);
   const men=[...Array(N)].map((_,i)=>({i,col:[BLU,OCH,SAG,BRK][i%4],
     a:R()<.6?(R()<.5?1:-1)*(Math.PI/2+(R()-.5)*.4):(R()-.5)*2.2, jx:(R()-.5)*36, spin:(R()<.5?1:-1)*(6+R()*8), fx:(R()-.5)*160, land:LAND+(R()-.5)*60}));
@@ -144,9 +168,9 @@ function scTeam(){
   }
   function draw(t){
     const rows=t*V/SP, pulse=Math.pow(.5+.5*Math.cos(2*Math.PI*rows),4);
-    hatch(-700,762,3000,22,9,.7,1);
-    for(let x=-700;x<2300;x+=200){ ink(seg([x,668],[x+4,770]),2.2,false,.8); }
-    ink(seg([-700,770],[2300,770]),2,false,1.4);
+    hatch(Math.max(-2600,VX0),762,Math.min(4400,VX1)-Math.max(-2600,VX0),22,9,.7,1);
+    for(let x=-2500;x<4100;x+=200){ if(x<VX0||x>VX1) continue; ink(seg([x,668],[x+4,770]),2.2,false,.8); }
+    ink(seg([VX0,770],[VX1,770]),2,false,1.4);
     for(const M of men){
       const s=mod(V*t+M.i*SP,SPAN), x=X0+s; let px,py,ang,leg=0,arm=0;
       const rest=a=>BY-(58*Math.abs(Math.cos(a))+20*Math.abs(Math.sin(a)));
@@ -154,13 +178,14 @@ function scTeam(){
       else if(x<MX0+40){const b=(s-M.land)/V; ang=M.a; px=x+M.jx; py=rest(M.a)-(b<.45?28*Math.abs(Math.sin(b/.45*Math.PI))*(1-b/.45):0);}
       else {const kk=smr(MX0+40,MX1-40,x); ang=lerp(M.a,0,kk); px=x+M.jx*(1-kk); py=lerp(rest(M.a),rest(0),kk);
         const ph=2*Math.PI*Math.round(T*2)*t/T; leg=.42*Math.sin(ph)*kk; arm=.5*Math.sin(ph)*kk; py-=kk*4*Math.abs(Math.sin(ph));}
-      if(px<-650||px>2250) continue;
-      cx.save(); cx.translate(px,py); cx.rotate(ang); man(M.col,leg,arm); cx.restore();
+      if(px<VX0-80||px>VX1+80) continue;
+      const lq=Math.round(leg/.42*8)/8*.42, aq=lq/.42*.5;
+      cx.save(); cx.translate(px,py); cx.rotate(ang); sprite('m'+M.col+lq.toFixed(3),90,160,()=>man(M.col,lq,aq)); cx.restore();
     }
     // esteira
-    const belt=rect(-700,BY,3000,26); opaque(belt); wash(belt,GRY,.35); ink(seg([-700,BY],[2300,BY]),2.4,false,1); ink(seg([-700,BY+26],[2300,BY+26]),2.4,false,1);
-    const off=mod(V*t,SP); for(let x=-700+off;x<2300;x+=SP){ ink(seg([x,BY+8],[x+6,BY+18]),1.3,false,.3); }
-    for(let x=-600;x<2300;x+=150){ const c=circ(x+40,BY+13,rr); opaque(c); ink(c,1.6,true,.4);
+    const belt=rect(VX0,BY,VX1-VX0,26); opaque(belt); wash(belt,GRY,.35); ink(seg([VX0,BY],[VX1,BY]),2.4,false,1); ink(seg([VX0,BY+26],[VX1,BY+26]),2.4,false,1);
+    const off=mod(V*t,SP); for(let x=-2600+off;x<4400;x+=SP){ if(x<VX0||x>VX1) continue; ink(seg([x,BY+8],[x+6,BY+18]),1.3,false,.3); }
+    for(let x=-2500;x<4300;x+=150){ if(x<VX0||x>VX1) continue; const c=circ(x+40,BY+13,rr); opaque(c); ink(c,1.6,true,.4);
       cx.save(); cx.translate(x+40,BY+13); cx.rotate(V*t/rr); ink(seg([-rr+2,0],[rr-2,0],3),1.4,false,.2); cx.restore(); }
     // máquina
     const box=rect(MX0,452,MX1-MX0,BY-452); opaque(box); wash(box,OCH,.6); hatch(MX1-34,456,32,BY-458,7,.9,1); ink(box,2.4,true,1);
@@ -193,8 +218,8 @@ function scCoins(){
   sets.forEach(s=>{while(s.c.length<Kmax)s.c.push({xs:150+R()*360,spin:8+R()*8,ph:R()*6.28})});
   function face(x,y,tp,rot,sx){
     cx.save(); cx.translate(x,y); cx.scale(Math.max(.12,Math.abs(sx)),1); cx.rotate(rot);
-    const c=circ(0,0,tp.r); opaque(c); wash(c,tp.c,.75); ink(c,1.8,true,.5);
-    ink(circ(0,0,tp.r*.66),1.1,true,.3); ink(seg([0,-tp.r*.4],[0,tp.r*.4],3),1.6,false,.2);
+    sprite('f'+tp.r,tp.r*2+12,tp.r*2+12,()=>{const c=circ(0,0,tp.r); opaque(c); wash(c,tp.c,.75); ink(c,1.8,true,.5);
+      ink(circ(0,0,tp.r*.66),1.1,true,.3); ink(seg([0,-tp.r*.4],[0,tp.r*.4],3),1.6,false,.2);});
     cx.restore();
   }
   function edge(x,y,tp,ry){ry=Math.max(ry,3.2);
@@ -207,7 +232,7 @@ function scCoins(){
         if(tau<F){const p=tau/F,ey=railY(EX)-tp.r,x=lerp(C.xs,EX,p*p),y=lerp(-80,ey,p*p);flying.push(()=>face(x,y,tp,0,Math.cos(C.ph+C.spin*(1-p))*(1-p)+p));}
         else if(tau<F+St.Dr){const d=(tau-F)*VR,x=EX+d;flying.push(()=>face(x,railY(x)-tp.r,tp,d/tp.r,1));}
         else if(tau<St.Dt){const p=(tau-F-St.Dr)/DD,y0=railY(xj)-tp.r,y=lerp(y0,yTop[St.j],p*p);flying.push(()=>{p<.5?face(xj,y,tp,St.Dr*VR/tp.r,1):edge(xj,y,tp,lerp(tp.r,HC/2,(p-.5)*2))});}
-        else {const y=yTop[St.j]+(tau-St.Dt)/TC*HC; if(y<BASE+4) edge(xj,y,tp,HC/2);}
+        else {const y=yTop[St.j]+(tau-St.Dt)/TC*HC; if(y<BASE+4){cx.save();cx.translate(xj,y);sprite('e'+tp.r,tp.r*2+10,HC+12,()=>edge(0,0,tp,HC/2));cx.restore();}}
       });
     });
     // tubos de vidro
@@ -236,7 +261,7 @@ function scCoins(){
 /* ===== controle ===== */
 const scenes=[scYarn(),scTeam(),scCoins()], names=['processos','equipes','financeiro'], cap=document.getElementById('cap');
 let cur=0,t0=performance.now(),wipe=null;
-function setScene(i){cur=i;t0=performance.now();cap.textContent=CAPS[i];document.querySelectorAll('#pick button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s==i));}
+function setScene(i){cur=i;t0=performance.now();DIRTY=true;cap.textContent=CAPS[i];document.querySelectorAll('#pick button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s==i));}
 function go(i){if(i===cur||wipe)return;wipe={start:performance.now(),to:i,done:false};cap.style.opacity=0;history.replaceState(null,'','#'+names[i]);}
 document.querySelectorAll('#pick button').forEach(b=>b.addEventListener('click',()=>go(+b.dataset.s)));
 const h=names.indexOf(location.hash.slice(1)); setScene(h>=0?h:Math.floor(Math.random()*3));
@@ -245,7 +270,8 @@ function render(tSec,now){
   SID=0; BOIL=Math.floor(now/250)%2;
   cx.setTransform(DPR,0,0,DPR,0,0); cx.fillStyle=PAPER; cx.fillRect(0,0,W,H);
   cx.setTransform(DPR*S,0,0,DPR*S,DPR*OX,DPR*OY);
-  const Z=[.76,.7,.7][cur], PY=[430,400,400][cur];
+  const Z=[.76,.7,.7][cur], PY=[430,400,400][cur]; if(CURZ!==Z){CURZ=Z;SPR.clear();}
+  const hw=(W/S)/2/Z; VX0=800-hw-120; VX1=800+hw+120;
   cx.translate(800,PY); cx.scale(Z,Z); cx.translate(-800,-PY);
   scenes[cur].draw(tSec);
   cx.setTransform(DPR,0,0,DPR,0,0);
@@ -257,13 +283,13 @@ function render(tSec,now){
       cx.save();cx.globalCompositeOperation='multiply';cx.globalAlpha=.85;cx.fillStyle=c;cx.beginPath();cx.moveTo(x-40,-20);edge.forEach(([a,b])=>cx.lineTo(a,b));cx.lineTo(x-40,H+20);cx.closePath();cx.fill();cx.restore();});
     if(p>1.25)wipe=null;
   }
-  if(!gpat) gpat=cx.createPattern(grain,'repeat');
-  cx.save(); cx.globalAlpha=.18; cx.globalCompositeOperation='multiply'; cx.fillStyle=gpat; cx.fillRect(0,0,W,H); cx.restore();
 }
 let live=true;
+let lastF=-1;
 function loop(now){ if(!live) return;
-  const T=scenes[cur].T, t=Math.floor(((now-t0)/1000%T)*24)/24;
-  render(t,now); requestAnimationFrame(loop); }
+  const T=scenes[cur].T, f=Math.floor(((now-t0)/1000%T)*24);
+  if(f!==lastF||wipe||DIRTY){ lastF=f; DIRTY=false; render(f/24,now); }
+  requestAnimationFrame(loop); }
 requestAnimationFrame(loop);
 window.__mha={renderAt:(i,t)=>{live=false;setScene(i);render(t,0)}};
 }
